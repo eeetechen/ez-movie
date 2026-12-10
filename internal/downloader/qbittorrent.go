@@ -69,6 +69,11 @@ func (q *qbittorrent) call(ctx context.Context, method, path, mediaType string, 
 		// qBittorrent >= 5 signals success on mutating endpoints with 204 and an empty body.
 		case http.StatusOK, http.StatusNoContent:
 			return reply, nil
+		// qBittorrent >= 5 replies 409 Conflict when the torrent is already added.
+		case http.StatusConflict:
+			if path == "torrents/add" {
+				return reply, nil
+			}
 		case http.StatusUnauthorized, http.StatusForbidden:
 			q.loggedIn = false
 			if attempt == 0 {
