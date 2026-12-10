@@ -64,3 +64,31 @@ npm run build
 cd ..
 go build -o ezmovie .
 ```
+
+## Deploy on a NAS with docker compose · NAS 部署（含下载器全家桶）
+
+```yaml
+services:
+  qbittorrent:
+    image: linuxserver/qbittorrent:latest
+    environment: [PUID=1000, PGID=10, TZ=Asia/Shanghai, WEBUI_PORT=8080]
+    volumes: [./config/qbittorrent:/config, /volume1/ez-movie/downloads:/downloads]
+    ports: ["8080:8080", "51881:51881", "51881:51881/udp"]   # avoid port 6881: PT sites blacklist it
+  transmission:
+    image: linuxserver/transmission:latest
+    environment: [PUID=1000, PGID=10, TZ=Asia/Shanghai]
+    volumes: [./config/transmission:/config, /volume1/ez-movie/downloads:/downloads]
+    ports: ["9091:9091", "51413:51413", "51413:51413/udp"]
+  ez-movie:
+    image: eatonchen12138/ez-movie:latest
+    environment:
+      - TZ=Asia/Shanghai
+      - HTTP_PROXY=http://<proxy-host>:7897        # needed for M-Team/TMDB access in CN
+      - HTTPS_PROXY=http://<proxy-host>:7897
+      - NO_PROXY=localhost,127.0.0.1,qbittorrent,transmission
+    volumes: [./config/ez-movie:/data, /volume1/ez-movie/downloads:/downloads, /volume1/ez-movie/library:/library]
+    ports: ["3000:3000"]
+    depends_on: [qbittorrent, transmission]
+```
+
+qBittorrent 5.x note: the downloader API speaks both the classic (200 + `Ok.`) and the new (204 / 409) response conventions. Compatible with qBittorrent v4 and v5.
