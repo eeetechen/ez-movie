@@ -242,7 +242,7 @@ func TestDownloadsEndToEnd(t *testing.T) {
 			if err != nil || string(body) != "original movie" {
 				t.Fatalf("archive body %q: %v", body, err)
 			}
-			restarted := New(fstest.MapFS{}, s.settings, false, filepath.Join(filepath.Dir(s.jobs.path), "config.json"))
+			restarted := newServer(s.settings, false, filepath.Join(filepath.Dir(s.jobs.path), "config.json")).routes(fstest.MapFS{})
 			body = request(t, restarted, http.MethodGet, "/api/downloads", "", http.StatusOK)
 			var history []Download
 			if err := json.Unmarshal(body, &history); err != nil || len(history) != 1 || history[0].ID != job.ID || history[0].Status != "completed" {
@@ -392,7 +392,7 @@ func TestSPAHistoryFallback(t *testing.T) {
 		"assets/app.js": &fstest.MapFile{Data: []byte("app()")},
 		"favicon.ico":   &fstest.MapFile{Data: []byte("icon")},
 	}
-	handler := New(assets, config.Config{}, true, filepath.Join(t.TempDir(), "data", "config.json"))
+	handler := newServer(config.Config{}, true, filepath.Join(t.TempDir(), "data", "config.json")).routes(assets)
 	for _, path := range []string{"/", "/search?q=Fight+Club", "/card/movie/550", "/downloads", "/settings", "/setup"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

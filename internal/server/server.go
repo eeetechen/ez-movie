@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,35 +11,50 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"ezmovie/internal/config"
 )
 
 type server struct {
-	mu            sync.RWMutex
-	settings      config.Config
-	setupRequired bool
-	listeningPort int
-	configPath    string
-	imagesDir     string
-	media         *mediaStore
-	jobs          *jobStore
-	submissions   [64]sync.Mutex
-	quotesMu      sync.Mutex
-	quotes        map[string]confirmation
+	mu               sync.RWMutex
+	settings         config.Config
+	setupRequired    bool
+	listeningPort    int
+	configPath       string
+	imagesDir        string
+	discoverInterval time.Duration
+	media            *mediaStore
+	jobs             *jobStore
+	submissions      [64]sync.Mutex
+	quotesMu         sync.Mutex
+	quotes           map[string]confirmation
 }
 
 func New(assets fs.FS, settings config.Config, setupRequired bool, configPath string) http.Handler {
+	s := newServer(settings, setupRequired, configPath)
+	go s.prefetchDiscover(context.Background())
+	return s.routes(assets)
+}
+
+func newServer(settings config.Config, setupRequired bool, configPath string) *server {
+	dataDir := filepath.Dir(configPath)
+	media := newMediaStore(settings.Sites[config.MTeamSite].APIKey, settings.TMDBKey)
+	media.mediaCache = newMediaCache(filepath.Join(dataDir, "cache"))
 	s := &server{
 		settings: settings, setupRequired: setupRequired, listeningPort: settings.Port,
-		configPath: configPath, imagesDir: filepath.Join(filepath.Dir(configPath), "imgcache"),
-		media: newMediaStore(settings.Sites[config.MTeamSite].APIKey, settings.TMDBKey),
-		jobs:  newJobStore(filepath.Join(filepath.Dir(configPath), "downloads.json")),
+		configPath: configPath, imagesDir: filepath.Join(dataDir, "imgcache"),
+		discoverInterval: settings.DiscoverInterval,
+		media:            media,
+		jobs:             newJobStore(filepath.Join(dataDir, "downloads.json")),
+	}
+	if s.discoverInterval <= 0 {
+		s.discoverInterval = config.DefaultDiscoverInterval
 	}
 	if !setupRequired {
 		s.jobs.resume(settings.Downloader)
 	}
-	return s.routes(assets)
+	return s
 }
 
 func (s *server) routes(assets fs.FS) http.Handler {

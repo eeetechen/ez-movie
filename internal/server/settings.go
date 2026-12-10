@@ -1,7 +1,6 @@
 package server
 
 import (
-	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -110,31 +109,57 @@ func (s *server) updateSettings(input settingsInput) (configState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.settings
-	next := current
-	next.Port, next.LibraryDir = input.Port, input.LibraryDir
-	next.Language, next.LinkMethod = input.Language, input.LinkMethod
-	next.Downloader = input.Downloader.settings()
-	next.Downloader.Password = current.Downloader.Password
-	if input.Downloader.Password != nil {
-		next.Downloader.Password = *input.Downloader.Password
+	file, firstLaunch, err := config.LoadFile(s.configPath)
+	if err != nil {
+		return configState{}, err
 	}
-	if input.MTeamKey != nil {
-		next.Sites = maps.Clone(current.Sites)
-		if next.Sites == nil {
-			next.Sites = make(map[string]config.Site)
+	// Keep file values when the form echoes an environment override.
+	if firstLaunch || input.Port != current.Port {
+		file.Port = input.Port
+	}
+	if firstLaunch || input.LibraryDir != current.LibraryDir {
+		file.LibraryDir = input.LibraryDir
+	}
+	if firstLaunch || input.Language != current.Language {
+		file.Language = input.Language
+	}
+	if firstLaunch || input.LinkMethod != current.LinkMethod {
+		file.LinkMethod = input.LinkMethod
+	}
+	if firstLaunch || input.Downloader.Type != current.Downloader.Type {
+		if firstLaunch {
+			file.Downloader.Password = config.DefaultDownloader(input.Downloader.Type).Password
 		}
-		next.Sites[config.MTeamSite] = config.Site{APIKey: strings.TrimSpace(*input.MTeamKey)}
+		file.Downloader.Type = input.Downloader.Type
 	}
-	if input.TMDBKey != nil {
-		next.TMDBKey = strings.TrimSpace(*input.TMDBKey)
+	if firstLaunch || input.Downloader.Host != current.Downloader.Host {
+		file.Downloader.Host = input.Downloader.Host
 	}
-	if err := config.Save(s.configPath, next); err != nil {
+	if firstLaunch || input.Downloader.Username != current.Downloader.Username {
+		file.Downloader.Username = input.Downloader.Username
+	}
+	if input.Downloader.Password != nil {
+		file.Downloader.Password = *input.Downloader.Password
+	}
+	if input.MTeamKey != nil && strings.TrimSpace(*input.MTeamKey) != current.Sites[config.MTeamSite].APIKey {
+		file.Sites[config.MTeamSite] = config.Site{APIKey: strings.TrimSpace(*input.MTeamKey)}
+	}
+	if input.TMDBKey != nil && strings.TrimSpace(*input.TMDBKey) != current.TMDBKey {
+		file.TMDBKey = strings.TrimSpace(*input.TMDBKey)
+	}
+	next, err := file.WithEnv()
+	if err != nil {
+		return configState{}, err
+	}
+	if err := config.Save(s.configPath, file); err != nil {
 		return configState{}, err
 	}
 	s.settings, s.setupRequired = next, false
 	mteamKey := next.Sites[config.MTeamSite].APIKey
 	if mteamKey != current.Sites[config.MTeamSite].APIKey || next.TMDBKey != current.TMDBKey {
-		s.media = newMediaStore(mteamKey, next.TMDBKey)
+		media := newMediaStore(mteamKey, next.TMDBKey)
+		media.mediaCache = s.media.mediaCache
+		s.media = media
 	}
 	restart := next.Port != s.listeningPort
 	return configResponse(next, false, &restart), nil

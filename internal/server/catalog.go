@@ -26,7 +26,6 @@ var (
 )
 
 const (
-	mediaTTL            = 15 * time.Minute
 	mediaRequestTimeout = 30 * time.Second
 )
 
@@ -37,13 +36,7 @@ type mediaStore struct {
 	profile  func(context.Context) (mteam.Profile, error)
 	metainfo func(context.Context, string) ([]byte, error)
 	tmdb     *tmdb.Client
-	mu       sync.Mutex
-	details  map[tmdb.Reference]cachedDetail
-}
-
-type cachedDetail struct {
-	detail  tmdb.Detail
-	expires time.Time
+	*mediaCache
 }
 
 func newMediaStore(mteamKey, tmdbKey string) *mediaStore {
@@ -58,38 +51,8 @@ func newMediaStore(mteamKey, tmdbKey string) *mediaStore {
 		metainfo: func(ctx context.Context, id string) ([]byte, error) {
 			return tracker.WithContext(ctx).DownloadTorrent(id)
 		},
-		tmdb: tmdb.NewClient(tmdbKey), details: make(map[tmdb.Reference]cachedDetail),
+		tmdb: tmdb.NewClient(tmdbKey), mediaCache: newMediaCache(""),
 	}
-}
-
-func (s *mediaStore) detail(ctx context.Context, ref tmdb.Reference) (tmdb.Detail, error) {
-	s.mu.Lock()
-	cached, ok := s.details[ref]
-	s.mu.Unlock()
-	if ok && time.Now().Before(cached.expires) {
-		return cached.detail, nil
-	}
-
-	var detail tmdb.Detail
-	var err error
-	if ref.Type == "movie" {
-		detail, err = s.tmdb.MovieDetail(ctx, ref.ID)
-	} else {
-		detail, err = s.tmdb.TVDetail(ctx, ref.ID)
-	}
-	if err != nil {
-		return tmdb.Detail{}, err
-	}
-	now := time.Now()
-	s.mu.Lock()
-	for ref, entry := range s.details {
-		if !now.Before(entry.expires) {
-			delete(s.details, ref)
-		}
-	}
-	s.details[ref] = cachedDetail{detail: detail, expires: now.Add(mediaTTL)}
-	s.mu.Unlock()
-	return detail, nil
 }
 
 type torrentGroup struct {

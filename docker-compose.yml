@@ -1,15 +1,120 @@
+x-ez-movie-image: &ez-movie-image eatonchen12138/ez-movie:latest
+
 services:
-  ez-movie:
-    image: eatonchen12138/ez-movie:latest
-    container_name: ez-movie
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
+  initialize:
+    image: *ez-movie-image
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown "$$PUID:$$PGID" /data /downloads /library /qb-config
+        mkdir -p /qb-config/qBittorrent
+        if [ ! -e /qb-config/qBittorrent/qBittorrent.conf ]; then
+          umask 077
+          cp /qbittorrent-default.conf /qb-config/qBittorrent/qBittorrent.conf
+          chown "$$PUID:$$PGID" /qb-config/qBittorrent /qb-config/qBittorrent/qBittorrent.conf
+        fi
     environment:
-      - EZ_MOVIE_DATA_DIR=/data
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    configs:
+      - source: qbittorrent-default
+        target: /qbittorrent-default.conf
     volumes:
       - ./data:/data
-      # qBittorrent / Transmission 的下载目录，用于硬链接/复制整理媒体库
-      # 路径需与下载器容器内一致，或与宿主机一致（按你的部署方式调整）
-      # - /volume1/Downloads:/downloads
-      # - /volume1/Media:/library
+      - ./downloads:/downloads
+      - ./library:/library
+      - ./config/qbittorrent:/qb-config
+
+  ez-movie:
+    image: *ez-movie-image
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    depends_on:
+      initialize:
+        condition: service_completed_successfully
+      qbittorrent:
+        condition: service_started
+      transmission:
+        condition: service_started
+    ports:
+      - "${EZ_MOVIE_PORT:-3000}:${EZ_MOVIE_PORT:-3000}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      EZ_MOVIE_DATA_DIR: ${EZ_MOVIE_DATA_DIR:-/data}
+      EZ_MOVIE_LIBRARY_DIR: ${EZ_MOVIE_LIBRARY_DIR:-/library}
+      EZ_MOVIE_PORT:
+      EZ_MOVIE_LINK_METHOD:
+      EZ_MOVIE_LANGUAGE:
+      EZ_MOVIE_DISCOVER_INTERVAL:
+      EZ_MOVIE_TMDB_API_KEY: # Supply your-tmdb-api-key via .env.
+      EZ_MOVIE_MTEAM_API_KEY: # Supply your-mteam-api-key via .env.
+      EZ_MOVIE_DOWNLOADER_TYPE: # Defaults to qbittorrent. Set transmission to use that service.
+      EZ_MOVIE_DOWNLOADER_HOST: # Defaults to http://qbittorrent:8080 or http://transmission:9091.
+      EZ_MOVIE_DOWNLOADER_USERNAME: # Defaults to admin for qBittorrent, empty for Transmission.
+      EZ_MOVIE_DOWNLOADER_PASSWORD: # Defaults to ezmovie2026 for qBittorrent, empty for Transmission.
+    volumes:
+      - ./data:${EZ_MOVIE_DATA_DIR:-/data}
+      - ./downloads:/downloads
+      - ./library:${EZ_MOVIE_LIBRARY_DIR:-/library}
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    restart: unless-stopped
+    depends_on:
+      initialize:
+        condition: service_completed_successfully
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Etc/UTC}
+      WEBUI_PORT: "8080"
+      TORRENTING_PORT: "51881"
+    ports:
+      - "127.0.0.1:8080:8080"
+      # Some trackers reject the default 6881 listen port.
+      - "51881:51881"
+      - "51881:51881/udp"
+    volumes:
+      - ./config/qbittorrent:/config
+      - ./downloads:/downloads
+
+  transmission:
+    image: lscr.io/linuxserver/transmission:latest
+    restart: unless-stopped
+    depends_on:
+      initialize:
+        condition: service_completed_successfully
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Etc/UTC}
+      USER: ${TRANSMISSION_USER:-}
+      PASS: ${TRANSMISSION_PASS:-}
+    ports:
+      - "127.0.0.1:9091:9091"
+      - "51413:51413"
+      - "51413:51413/udp"
+    volumes:
+      - ./config/transmission:/config
+      - ./downloads:/downloads
+
+configs:
+  qbittorrent-default:
+    # Seed a new qBittorrent installation with the documented Compose password.
+    content: |
+      [LegalNotice]
+      Accepted=true
+
+      [BitTorrent]
+      Session\Port=51881
+      Session\DefaultSavePath=/downloads/
+
+      [Preferences]
+      Connection\UPnP=false
+      Connection\PortRangeMin=51881
+      Downloads\SavePath=/downloads/
+      WebUI\Address=*
+      WebUI\ServerDomains=*
+      WebUI\Username=admin
+      WebUI\Password_PBKDF2="@ByteArray(VouBZDyhpYJMo9Ur3XEALw==:xoIYhHRi1xP87FBZ+59/i/V03xFUYqLiqsOt8YzOh8OA5BvC0xesxbWHtkU0Hq0TrNqtfcXvebGWSbJIFnjYtA==)"

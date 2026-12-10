@@ -37,7 +37,7 @@ Every API error has an `error` object with string `code` and `message`. The `con
 
 `SettingsUpdate` contains `port` (integer 1–65535), `downloader` (a `DownloaderInput`), `libraryDir` (absolute path on the NAS), `language` (`zh` or `en`), and `linkMethod` (`hardlink` or `copy`). Optional `mteamApiKey` and `tmdbApiKey` set the respective key when supplied. `DownloaderInput` contains `type` (`qbittorrent` or `transmission`), `host` (HTTP or HTTPS base URL, including port when needed), `username`, and optional `password`. Omitting a credential when saving preserves its saved value or the first-launch default. An explicit empty password clears it. API keys must contain a value when supplied.
 
-`ConfigState` has `setupRequired` and `settings`. On first launch it returns port 3000, downloader type `qbittorrent`, link method `hardlink`, empty language and paths, and the built-in API keys for wizard prefill. After setup, it omits credential values from the response. `PUT` writes `data/config.json` and reports whether restarting is needed to apply the port change.
+`ConfigState` has `setupRequired` and `settings`. On first launch it returns the effective settings, including any environment overrides. Defaults include port 3000, downloader `qbittorrent` at `http://qbittorrent:8080` with username `admin`, link method `hardlink`, and the built-in API keys for wizard prefill. The downloader password is omitted. After setup, the response also omits the API keys. `PUT` writes `data/config.json` and reports whether restarting is needed to apply the port change. Environment settings continue to take precedence.
 
 #### GET `/api/config` — 200
 
@@ -86,7 +86,7 @@ Tests the submitted connection without saving it. An omitted password reuses the
 
 #### GET `/api/discover?max=6` — 200
 
-`max` defaults to 12, with positive integers clamped to 6–20. The server randomly samples the recent or hot M-Team feed and returns distinct resolved cards. When fewer titles resolve, the response can contain fewer cards. The example shows a single resolved title.
+`max` defaults to 12, with positive integers clamped to 6–20. The server randomly samples distinct cards from a snapshot of the recent or hot M-Team feed. The snapshot persists across restarts and refreshes in the background every 30 minutes by default. A cold request can wait for the initial fetch. If a refresh fails, the last successful snapshot remains available, so results can be older than the refresh interval. When fewer titles resolve, the response can contain fewer cards. The example shows a single resolved title.
 
 ```json
 [
@@ -100,6 +100,8 @@ Tests the submitted connection without saving it. An omitted password reuses the
 #### POST `/api/search` — 200
 
 Send `{"q":"Fight Club"}`. The server trims whitespace and requires a nonempty query. An empty result is `[]`.
+
+M-Team candidate searches remain live in search and card detail. The server caches TMDB detail metadata for seven days and can serve older metadata while a refresh runs or when TMDB is unavailable.
 
 ```json
 [

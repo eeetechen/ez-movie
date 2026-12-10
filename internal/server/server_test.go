@@ -24,7 +24,7 @@ func TestSettingsLifecycle(t *testing.T) {
 	if err != nil || !setup {
 		t.Fatalf("load defaults: setup %t, %v", setup, err)
 	}
-	handler := New(fstest.MapFS{}, defaults, setup, configPath)
+	handler := newServer(defaults, setup, configPath).routes(fstest.MapFS{})
 	var first configState
 	reply := request(t, handler, http.MethodGet, "/api/config", "", http.StatusOK)
 	if err := json.Unmarshal(reply, &first); err != nil || !first.SetupRequired ||

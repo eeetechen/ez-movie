@@ -117,14 +117,10 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "Enter a positive maximum.")
 		return
 	}
-	groups, err := s.currentMedia().findCards(r.Context(), "", limit)
+	cards, err := s.currentMedia().discoverCards(r.Context(), s.discoverInterval, limit)
 	if err != nil {
 		upstreamUnavailable(w)
 		return
-	}
-	cards := make([]tmdbCard, 0, len(groups))
-	for _, group := range groups {
-		cards = append(cards, makeCard(group.detail))
 	}
 	writeJSON(w, http.StatusOK, cards)
 }

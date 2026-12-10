@@ -5,13 +5,14 @@ import {
   putConfig,
   testDownloader,
   type ConfigState,
+  type DownloaderInput,
   type DownloaderType,
   type LinkMethod,
   type SettingsUpdate,
 } from '../api'
 import { errorMessageForCode, locale, t } from '../i18n'
 import { isValidDownloaderHost, isValidLibraryDir } from '../validation'
-import DownloaderFields from './DownloaderFields.vue'
+import DownloaderFields, { DOWNLOADER_DEFAULTS } from './DownloaderFields.vue'
 import LibraryFields from './LibraryFields.vue'
 import ServiceKeyFields from './ServiceKeyFields.vue'
 
@@ -30,12 +31,22 @@ const step = ref(1)
 const mteamApiKey = ref(props.initialConfig.settings.mteamApiKey ?? '')
 const tmdbApiKey = ref(props.initialConfig.settings.tmdbApiKey ?? '')
 
-const downloaderType = ref<DownloaderType>(
-  props.initialConfig.settings.downloader.type || 'qbittorrent',
+const initialDownloader = props.initialConfig.settings.downloader
+const initialDownloaderType: DownloaderType = initialDownloader.type || 'qbittorrent'
+const initialDownloaderHost = (initialDownloader.host ?? '').trim()
+const initialDownloaderUsername = initialDownloader.username ?? ''
+const isDefaultQbConnection =
+  initialDownloaderType === 'qbittorrent' &&
+  initialDownloaderHost === DOWNLOADER_DEFAULTS.qbittorrent.host &&
+  initialDownloaderUsername === DOWNLOADER_DEFAULTS.qbittorrent.username
+
+const downloaderType = ref<DownloaderType>(initialDownloaderType)
+const downloaderHost = ref(initialDownloader.host ?? '')
+const downloaderUsername = ref(initialDownloaderUsername)
+const downloaderPassword = ref(
+  isDefaultQbConnection ? DOWNLOADER_DEFAULTS.qbittorrent.password : '',
 )
-const downloaderHost = ref(props.initialConfig.settings.downloader.host ?? '')
-const downloaderUsername = ref(props.initialConfig.settings.downloader.username ?? '')
-const downloaderPassword = ref('')
+const passwordEdited = ref(false)
 
 const libraryDir = ref(props.initialConfig.settings.libraryDir ?? '')
 const linkMethod = ref<LinkMethod>(props.initialConfig.settings.linkMethod || 'hardlink')
@@ -100,7 +111,29 @@ function updateDownloaderUsername(val: string): void {
 
 function updateDownloaderPassword(val: string): void {
   downloaderPassword.value = val
+  passwordEdited.value = true
   invalidateConnection()
+}
+
+function shouldOmitPassword(): boolean {
+  return (
+    !passwordEdited.value &&
+    downloaderType.value === initialDownloaderType &&
+    downloaderHost.value.trim() === initialDownloaderHost &&
+    downloaderUsername.value === initialDownloaderUsername
+  )
+}
+
+function buildDownloaderInput(): DownloaderInput {
+  const input: DownloaderInput = {
+    type: downloaderType.value,
+    host: downloaderHost.value.trim(),
+    username: downloaderUsername.value,
+  }
+  if (!shouldOmitPassword()) {
+    input.password = downloaderPassword.value
+  }
+  return input
 }
 
 function updateLibraryDir(val: string): void {
@@ -119,12 +152,7 @@ async function runConnectionTest(): Promise<void> {
   testing.value = true
   testState.value = null
   try {
-    const result = await testDownloader({
-      type: downloaderType.value,
-      host: downloaderHost.value.trim(),
-      username: downloaderUsername.value,
-      password: downloaderPassword.value,
-    })
+    const result = await testDownloader(buildDownloaderInput())
     if (result.connected) {
       connectionVerified.value = true
       testState.value = { kind: 'success' }
@@ -198,12 +226,7 @@ async function finishSetup(): Promise<void> {
 
   const payload: SettingsUpdate = {
     port: props.initialConfig.settings.port || 3000,
-    downloader: {
-      type: downloaderType.value,
-      host: downloaderHost.value.trim(),
-      username: downloaderUsername.value,
-      password: downloaderPassword.value,
-    },
+    downloader: buildDownloaderInput(),
     libraryDir: libraryDir.value.trim(),
     language: locale.value,
     linkMethod: linkMethod.value,

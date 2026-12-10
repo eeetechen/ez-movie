@@ -6,6 +6,9 @@
 # runtime state
 /data/
 /logs/
+/config/
+/downloads/
+/library/
 
 # os noise
 .DS_Store

@@ -5,7 +5,7 @@
 - [x] 2. Frontend — built Vue into `dist/` and verified setup, discovery, search, detail, downloads, and settings in the embedded app.
 - [x] 3. Download pipeline — verified both downloader clients, quota confirmation, media organization, and live Fight Club submission to a qBittorrent fixture.
 - [x] 4. Localization and home polish — verified the four-step wizard, persisted zh/en switching, and 6–20 responsive discovery cards.
-- [x] 5. Final acceptance — verified the 12.13 MB embedded binary and completed the first-launch-to-library walkthrough with live metadata and a fixture downloader.
+- [x] 5. TMDB and discovery caching, Compose defaults, downloader settings, and environment overrides — verified a warm snapshot across restart and the wizard against both bundled downloaders.
 
 ## Round 0 acceptance · December 10, 2026
 
@@ -409,3 +409,131 @@ ok  	ezmovie/internal/server	5.101s
 | A single binary embeds the Vue frontend | Pass | `go list` listed the three files. The standalone `/tmp/ezmovie` served the real Vue app from a directory without `dist/`. |
 
 The bilingual [README](README.md) covers running the binary, the four-step setup, both downloaders, library layout, building, and the account prompt. The fixture verifies metadata submission, progress, organization, and downloader calls using local files. Real media transfers and live seeding remain outside that evidence. M-Team's direct download endpoint quirk remains documented in AGENTS.md §4, and the signed fallback delivered real metainfo in the walkthrough.
+
+## Round 5 acceptance · December 10, 2026
+
+Discovery now samples distinct cards from `<data>/cache/discover.json`. The app populates the snapshot at boot, persists it with an atomic replace, and refreshes it every 30 minutes by default. The first uncached request can wait for that shared fetch. TMDB metadata lives in `<data>/cache/tmdb/` as per-card JSON files with a seven-day freshness period. Cached detail remains available during refresh. M-Team candidate searches remain live. The existing proxy caches posters separately in `<data>/imgcache/`.
+
+The bundled Compose stack seeds a fresh qBittorrent config with the public default password `ezmovie2026` for `admin`. Its one-shot initializer also prepares the shared directories. Transmission starts with empty credentials. The README documents both stacks and all 12 `EZ_MOVIE_*` variables. The image-publishing workflow publishes the container image and has no README-to-Docker-Hub description step.
+
+Frontend source changed in `frontend/src/components/DownloaderFields.vue` and `frontend/src/components/SetupWizard.vue`. The frontend build regenerated `dist/index.html`, `dist/assets/index-CBGb3WRB.css`, and `dist/assets/index-CnDPI4aQ.js`.
+
+### Build and regression checks
+
+```text
+$ go vet ./... && go test ./... && go test -race -count=1 ./...
+?   ezmovie                     [no test files]
+ok  ezmovie/internal/config     0.245s
+ok  ezmovie/internal/downloader (cached)
+ok  ezmovie/internal/library    (cached)
+ok  ezmovie/internal/mteam      (cached)
+ok  ezmovie/internal/server     4.282s
+ok  ezmovie/internal/tmdb       (cached)
+?   ezmovie                     [no test files]
+ok  ezmovie/internal/config     1.250s
+ok  ezmovie/internal/downloader 1.309s
+ok  ezmovie/internal/library    1.206s
+ok  ezmovie/internal/mteam      1.332s
+ok  ezmovie/internal/server     5.383s
+ok  ezmovie/internal/tmdb       1.295s
+
+$ cd frontend && npm run build
+> ez-movie-frontend@0.1.0 build
+> vue-tsc --noEmit && vite build
+
+vite v6.4.6 building for production...
+transforming...
+✓ 73 modules transformed.
+rendering chunks...
+computing gzip size...
+../dist/index.html                   0.40 kB │ gzip:  0.27 kB
+../dist/assets/index-CBGb3WRB.css   19.39 kB │ gzip:  4.38 kB
+../dist/assets/index-CnDPI4aQ.js   157.75 kB │ gzip: 54.56 kB
+✓ built in 1.49s
+
+$ go build -o /tmp/ezmovie .
+$ stat -f %z /tmp/ezmovie
+12171040
+$ go list -f '{{.EmbedFiles}}' .
+[dist/assets/index-CBGb3WRB.css dist/assets/index-CnDPI4aQ.js dist/index.html]
+
+$ go test -count=1 -v ./internal/server -run 'TestDiscoverUsesSnapshot|TestStaleTMDBDetailServesWhileRefreshing'
+=== RUN   TestDiscoverUsesSnapshot
+    discover_test.go:106: cold discover: 3 upstream calls; warm discover and restart: 0; two searches: 2 live M-Team calls and 0 TMDB detail calls
+--- PASS: TestDiscoverUsesSnapshot (0.01s)
+=== RUN   TestStaleTMDBDetailServesWhileRefreshing
+--- PASS: TestStaleTMDBDetailServesWhileRefreshing (0.00s)
+PASS
+ok  ezmovie/internal/server 0.084s
+
+$ go test -count=1 -v ./internal/config -run 'TestLoadEnvironmentPrecedence|TestDownloaderDefaults'
+=== RUN   TestLoadEnvironmentPrecedence
+--- PASS: TestLoadEnvironmentPrecedence (0.00s)
+=== RUN   TestDownloaderDefaults
+--- PASS: TestDownloaderDefaults (0.00s)
+PASS
+ok  ezmovie/internal/config 0.071s
+```
+
+### Standalone binary and live upstreams
+
+The native binary ran from a clean directory without `dist/`, using the built-in service credentials. The served JavaScript matched the local build's SHA-256 digest.
+
+```text
+2026/12/10 21:56:49 ez-movie listening on :58134 (setup required: true)
+GET / -> HTTP 200
+GET /assets/index-CnDPI4aQ.js -> HTTP 200
+Embedded JS SHA-256: 7a654ec653f71e4732704b244ed57f70837c9f83d2842e5320a1ff24796d68ef
+POST /api/search -> HTTP 200 in 3.712959s
+GET /api/discover?max=8 -> HTTP 200 in 8.064424s
+GET /api/discover?max=20 -> HTTP 200 in 0.001688s
+Live search: 3 unique cards including movie:550
+discover.json: 8 unique cards
+warm.json: 20 unique cards
+```
+
+### Disk cache and restart
+
+The Linux build used a local HTTPS fixture for both upstream services and an empty data directory. The test stopped the process with SIGTERM and started a new process against the same directory. The response body matched byte for byte. The fixture kept counting CONNECTs and requests through startup and the curl check.
+
+```text
+Cold binary: HTTP 200 in 0.003355s
+Persisted files:
+cache/discover.json
+cache/tmdb/movie-550.json
+Upstream transcript before restart:
+CONNECT api.m-team.cc:443
+POST api.m-team.cc /api/torrent/search
+CONNECT api.themoviedb.org:443
+GET api.themoviedb.org /3/find/tt0000550
+CONNECT api.themoviedb.org:443
+GET api.themoviedb.org /3/movie/550
+Restarted binary: HTTP 200 in 0.003056s
+Upstream requests after restart: 0
+```
+
+### Compose and browser
+
+Compose 5.8.1 parsed both the root stack and the external downloader template. The runtime check used temporary bind mounts, the freshly built Linux executable, and both real LinuxServer images. The initializer exited 0. qBittorrent listened on 51881 for TCP and UDP.
+
+```text
+$ docker compose -f docker-compose.yml config > /tmp/ezmovie-task5-compose.yaml
+Compose parsed 189 lines
+$ docker compose -f docker-compose.yml config --services
+initialize
+qbittorrent
+transmission
+ez-movie
+$ docker compose -f /tmp/ezmovie-task5-external.yml config --quiet
+External template parsed
+
+First-launch config: qbittorrent:8080, admin, /library; password omitted from API
+Compose qBittorrent connection test -> HTTP 200
+Compose Transmission connection test -> HTTP 200
+Wizard: bundled qBittorrent host and credentials prefilled; connection test passed
+Wizard: type change swapped all defaults; Transmission connection test passed without credentials
+Wizard: /library was prefilled; setup saved and redirected to Home
+Settings: switched both default sets, explicitly cleared empty password, and preserved independently customized values
+```
+
+Cold discovery, M-Team searches and card availability checks, uncached TMDB lookups, and uncached poster requests can still wait for upstream services. Warm discovery needs only the local snapshot.

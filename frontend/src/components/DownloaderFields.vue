@@ -1,5 +1,24 @@
-<script setup lang="ts">
+<script lang="ts">
 import type { DownloaderType } from '../api'
+
+export const DOWNLOADER_DEFAULTS: Record<
+  DownloaderType,
+  { host: string; username: string; password: string }
+> = {
+  qbittorrent: {
+    host: 'http://qbittorrent:8080',
+    username: 'admin',
+    password: 'ezmovie2026',
+  },
+  transmission: {
+    host: 'http://transmission:9091',
+    username: '',
+    password: '',
+  },
+}
+</script>
+
+<script setup lang="ts">
 import { t } from '../i18n'
 
 const props = defineProps<{
@@ -27,8 +46,34 @@ const emit = defineEmits<{
 }>()
 
 function onTypeChange(event: Event): void {
-  const val = (event.target as HTMLSelectElement).value as DownloaderType
-  emit('update:type', val)
+  const nextType = (event.target as HTMLSelectElement).value as DownloaderType
+  const prevType = props.type
+  if (nextType === prevType) {
+    return
+  }
+
+  const prevDefaults = DOWNLOADER_DEFAULTS[prevType]
+  const nextDefaults = DOWNLOADER_DEFAULTS[nextType]
+  const currentHost = props.host.trim()
+  const currentUsername = props.username
+  const currentPassword = props.password
+
+  emit('update:type', nextType)
+
+  if (currentHost === '' || currentHost === prevDefaults.host) {
+    emit('update:host', nextDefaults.host)
+  }
+
+  if (currentUsername === '' || currentUsername === prevDefaults.username) {
+    emit('update:username', nextDefaults.username)
+  }
+
+  if (currentPassword === '' || currentPassword === prevDefaults.password) {
+    emit('update:password', nextDefaults.password)
+    if (props.showSavedPasswordControls) {
+      emit('update:clearPassword', nextDefaults.password === '')
+    }
+  }
 }
 
 function onHostInput(event: Event): void {
@@ -81,7 +126,7 @@ function onClearPasswordChange(event: Event): void {
         inputmode="url"
         autocomplete="url"
         spellcheck="false"
-        placeholder="http://nas.local:8080"
+        :placeholder="DOWNLOADER_DEFAULTS[props.type].host"
         :value="props.host"
         :disabled="props.disabled"
         :aria-invalid="props.hostError ? 'true' : undefined"

@@ -6,22 +6,15 @@ Search for movies and TV shows, send a download to qBittorrent or Transmission, 
 
 ## Quick start (Docker) · 快速开始（Docker）
 
-```sh
-docker run -d --name ez-movie \
-  -p 3000:3000 \
-  -v ez-movie-data:/data \
-  eatonchen12138/ez-movie:latest
-```
-
-Or with `docker compose`:
+Run the bundled stack from the directory containing [docker-compose.yml](docker-compose.yml) with Docker Compose 2.23.1 or later.
 
 ```sh
 docker compose up -d
 ```
 
-Then open `http://<host>:3000`. 多平台镜像支持 `linux/amd64` 和 `linux/arm64`（NAS 树莓派通吃）。
+Open `http://<NAS-IP>:3000`, test the prefilled qBittorrent connection in the setup wizard, and keep `/library` as the media library. The stack runs on `linux/amd64` and `linux/arm64`.
 
-For qBittorrent/Transmission running on the same host, add `--network host` (Linux) or mount the downloader's download directory so the app can see the completed files, e.g. `-v /path/to/downloads:/downloads`（下载器里报告的下载路径需与本容器挂载路径一致，或在设置里填写容器内可见路径）。
+在包含 Compose 文件的目录运行上面的命令，然后打开 NAS 的 3000 端口。向导会预填 qBittorrent 连接和媒体库路径。
 
 ## Quick start (binary) · 快速开始（二进制）
 
@@ -65,30 +58,69 @@ cd ..
 go build -o ezmovie .
 ```
 
-## Deploy on a NAS with docker compose · NAS 部署（含下载器全家桶）
+## Deploy on a NAS with Docker Compose · NAS 部署
+
+### Bundled downloaders · 内置下载器
+
+The [bundled Compose file](docker-compose.yml) starts ez-movie, qBittorrent, and Transmission. It initializes ownership of the app data, downloads, library, and qBittorrent configuration directories. Set `PUID`, `PGID`, and `TZ` in a local `.env` file to match your NAS account and timezone. The defaults are `1000`, `1000`, and `Etc/UTC`.
+
+| Downloader | Address inside Compose | Initial sign-in |
+| --- | --- | --- |
+| qBittorrent | `http://qbittorrent:8080` | Username `admin`, public default password `ezmovie2026` |
+| Transmission | `http://transmission:9091` | Blank username and password |
+
+The initializer seeds the qBittorrent credentials only when its configuration is absent. The bundled downloaders' web ports bind to the NAS loopback interface. To manage them from another machine, use an SSH tunnel to the NAS. Change the public qBittorrent password through its Web UI and enter the new password in ez-movie Settings or set `EZ_MOVIE_DOWNLOADER_PASSWORD`. The bundled qBittorrent listen port is **51881** for TCP and UDP because some trackers reject port 6881.
+
+Transmission starts without RPC authentication. To enable it, set both `TRANSMISSION_USER` and `TRANSMISSION_PASS` in `.env` and recreate the service with `docker compose up -d`. Enter the same credentials in ez-movie or set `EZ_MOVIE_DOWNLOADER_USERNAME` and `EZ_MOVIE_DOWNLOADER_PASSWORD`. LinuxServer reads authentication from its [`USER` and `PASS` variables](https://docs.linuxserver.io/images/docker-transmission/).
+
+Both downloaders and the app share `./downloads` as `/downloads`. The app writes to `./library` at `/library` and stores settings and caches in `./data`. Separate mounts can require a copy when creating a hardlink. For hardlinks, mount one parent directory into ez-movie and point both the downloaded file paths reported by the downloader and the library path into that mount.
+
+### External downloader · 连接已有下载器
+
+Save this as `compose.external.yml`. Set the downloader address and credentials in the wizard, or uncomment the relevant environment settings. Replace `192.168.x.x` with your downloader's address. Match the container download mount to the **absolute paths reported by the downloader**. Before starting, create the three host directories shown under `volumes` and give the selected UID/GID read access to downloads and write access to data and the library.
 
 ```yaml
 services:
-  qbittorrent:
-    image: linuxserver/qbittorrent:latest
-    environment: [PUID=1000, PGID=10, TZ=Asia/Shanghai, WEBUI_PORT=8080]
-    volumes: [./config/qbittorrent:/config, /volume1/ez-movie/downloads:/downloads]
-    ports: ["8080:8080", "51881:51881", "51881:51881/udp"]   # avoid port 6881: PT sites blacklist it
-  transmission:
-    image: linuxserver/transmission:latest
-    environment: [PUID=1000, PGID=10, TZ=Asia/Shanghai]
-    volumes: [./config/transmission:/config, /volume1/ez-movie/downloads:/downloads]
-    ports: ["9091:9091", "51413:51413", "51413:51413/udp"]
   ez-movie:
     image: eatonchen12138/ez-movie:latest
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
     environment:
-      - TZ=Asia/Shanghai
-      - HTTP_PROXY=http://<proxy-host>:7897        # needed for M-Team/TMDB access in CN
-      - HTTPS_PROXY=http://<proxy-host>:7897
-      - NO_PROXY=localhost,127.0.0.1,qbittorrent,transmission
-    volumes: [./config/ez-movie:/data, /volume1/ez-movie/downloads:/downloads, /volume1/ez-movie/library:/library]
-    ports: ["3000:3000"]
-    depends_on: [qbittorrent, transmission]
+      EZ_MOVIE_DATA_DIR: /data
+      EZ_MOVIE_LIBRARY_DIR: /library
+      # EZ_MOVIE_DOWNLOADER_TYPE: qbittorrent
+      # EZ_MOVIE_DOWNLOADER_HOST: http://192.168.x.x:8080
+      # EZ_MOVIE_DOWNLOADER_USERNAME: admin
+      # EZ_MOVIE_DOWNLOADER_PASSWORD: your-downloader-password
+      # EZ_MOVIE_MTEAM_API_KEY: your-mteam-api-key
+      # EZ_MOVIE_TMDB_API_KEY: your-tmdb-api-key
+    volumes:
+      - ./data:/data
+      - /path/to/downloads:/downloads
+      - /path/to/library:/library
 ```
 
-qBittorrent 5.x note: the downloader API speaks both the classic (200 + `Ok.`) and the new (204 / 409) response conventions. Compatible with qBittorrent v4 and v5.
+Start it with `docker compose -f compose.external.yml up -d`. For Transmission, use `transmission` as the type and your RPC base URL, for example `http://192.168.x.x:9091`.
+
+### Environment settings · 环境变量
+
+Environment values take precedence over `config.json`. With a variable unset, the app uses the saved value or its default. Leave username and password empty explicitly for a downloader without authentication. Recreate the container after changing environment variables in Compose. Set these in a local `.env` file when using the bundled file.
+
+| Variable | Default or example |
+| --- | --- |
+| `EZ_MOVIE_DATA_DIR` | `data` for the binary, `/data` for Compose |
+| `EZ_MOVIE_PORT` | `3000`. The bundled Compose file also uses it for the port mapping. |
+| `EZ_MOVIE_LIBRARY_DIR` | Set in the wizard for the binary, `/library` for Compose |
+| `EZ_MOVIE_LINK_METHOD` | `hardlink` or `copy` |
+| `EZ_MOVIE_LANGUAGE` | `zh` or `en`. Defaults to the browser language during setup. |
+| `EZ_MOVIE_TMDB_API_KEY` | Built-in key, or supply `your-tmdb-api-key` |
+| `EZ_MOVIE_MTEAM_API_KEY` | Built-in key, or supply `your-mteam-api-key` |
+| `EZ_MOVIE_DOWNLOADER_TYPE` | `qbittorrent` or `transmission` |
+| `EZ_MOVIE_DOWNLOADER_HOST` | `http://qbittorrent:8080` or `http://transmission:9091` |
+| `EZ_MOVIE_DOWNLOADER_USERNAME` | `admin` for qBittorrent, empty for Transmission |
+| `EZ_MOVIE_DOWNLOADER_PASSWORD` | `ezmovie2026` for qBittorrent, empty for Transmission |
+| `EZ_MOVIE_DISCOVER_INTERVAL` | `30m`. Use a positive Go duration such as `15m` or `1h30m`. |
+
+Discovery snapshots and TMDB details persist under `<data dir>/cache/`. The first uncached Home visit may wait for the upstream services. Once a snapshot exists, Home serves it immediately while refreshes run in the background. Search and card availability still use current M-Team results.
