@@ -45,7 +45,9 @@ func (q *qbittorrent) login(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	q.loggedIn = status == http.StatusOK && strings.TrimSpace(string(reply)) == "Ok."
+	// qBittorrent <5 replies 200 with "Ok."; qBittorrent >=5 replies 204 with an empty body.
+	q.loggedIn = status == http.StatusNoContent ||
+		(status == http.StatusOK && strings.TrimSpace(string(reply)) == "Ok.")
 	if !q.loggedIn {
 		return errors.New("qBittorrent login rejected")
 	}
