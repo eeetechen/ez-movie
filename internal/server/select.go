@@ -1,26 +1,38 @@
 package server
 
 import (
+	"sort"
 	"strings"
 
 	"ezmovie/internal/mteam"
 )
 
 func SelectTorrent(candidates []mteam.Torrent) *mteam.Torrent {
-	var tiers [3][]*mteam.Torrent
+	order := SelectTorrentOrder(candidates)
+	if len(order) == 0 {
+		return nil
+	}
+	return &order[0]
+}
+
+// SelectTorrentOrder returns every eligible candidate in preference order:
+// higher resolution tier first, free releases first inside a tier, then by
+// the 0.6×size + 0.4×seeders score. Callers use the tail of the order to
+// fall back when the preferred torrent is unavailable upstream.
+func SelectTorrentOrder(candidates []mteam.Torrent) []mteam.Torrent {
+	var tiers [3][]mteam.Torrent
 	for i := range candidates {
-		torrent := &candidates[i]
-		if eligible(torrent) {
-			tier := resolutionTier(torrent)
+		torrent := candidates[i]
+		if eligible(&torrent) {
+			tier := resolutionTier(&torrent)
 			tiers[tier] = append(tiers[tier], torrent)
 		}
 	}
+	var order []mteam.Torrent
 	for i := len(tiers) - 1; i >= 0; i-- {
-		if len(tiers[i]) > 0 {
-			return selectInTier(tiers[i])
-		}
+		order = append(order, rankInTier(tiers[i])...)
 	}
-	return nil
+	return order
 }
 
 func eligible(torrent *mteam.Torrent) bool {
@@ -43,25 +55,27 @@ func resolutionTier(torrent *mteam.Torrent) int {
 	}
 }
 
-func selectInTier(torrents []*mteam.Torrent) *mteam.Torrent {
-	first := torrents[0]
+// rankInTier orders a tier's torrents: free releases first by seeders, then
+// by the 0.6×size + 0.4×seeders score (bigger and better-seeded first).
+func rankInTier(torrents []mteam.Torrent) []mteam.Torrent {
+	if len(torrents) == 0 {
+		return nil
+	}
+	first := &torrents[0]
 	minSize, maxSize := first.Size, first.Size
 	minSeeds, maxSeeds := first.Status.Seeders, first.Status.Seeders
-	var free *mteam.Torrent
-	for _, torrent := range torrents {
+	var free []mteam.Torrent
+	for i := range torrents {
+		torrent := &torrents[i]
 		seeds := torrent.Status.Seeders
-		if isFree(torrent.Status.Discount) && (free == nil || seeds > free.Status.Seeders) {
-			free = torrent
+		if isFree(torrent.Status.Discount) {
+			free = append(free, *torrent)
 		}
 		minSize, maxSize = min(minSize, torrent.Size), max(maxSize, torrent.Size)
 		minSeeds, maxSeeds = min(minSeeds, seeds), max(maxSeeds, seeds)
 	}
-	if free != nil {
-		return free
-	}
 
-	best, bestScore := first, -1.0
-	for _, torrent := range torrents {
+	score := func(torrent *mteam.Torrent) float64 {
 		sizeScore, seedScore := 1.0, 1.0
 		if minSize != maxSize {
 			sizeScore = float64(maxSize-torrent.Size) / float64(maxSize-minSize)
@@ -69,10 +83,21 @@ func selectInTier(torrents []*mteam.Torrent) *mteam.Torrent {
 		if minSeeds != maxSeeds {
 			seedScore = float64(torrent.Status.Seeders-minSeeds) / float64(maxSeeds-minSeeds)
 		}
-		score := 0.6*sizeScore + 0.4*seedScore
-		if score > bestScore {
-			best, bestScore = torrent, score
-		}
+		return 0.6*sizeScore + 0.4*seedScore
 	}
-	return best
+
+	ranked := make([]mteam.Torrent, len(torrents))
+	copy(ranked, torrents)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		a, b := &ranked[i], &ranked[j]
+		aFree, bFree := isFree(a.Status.Discount), isFree(b.Status.Discount)
+		if aFree != bFree {
+			return aFree
+		}
+		if aFree {
+			return a.Status.Seeders > b.Status.Seeders
+		}
+		return score(a) > score(b)
+	})
+	return ranked
 }

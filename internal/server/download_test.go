@@ -416,3 +416,35 @@ func TestSPAHistoryFallback(t *testing.T) {
 		request(t, handler, http.MethodGet, path, "", http.StatusNotFound)
 	}
 }
+
+func TestDownloadFallsBackWhenPreferredTorrentUnavailable(t *testing.T) {
+	library := t.TempDir()
+	s := downloadFixture(t, config.Config{LibraryDir: library})
+	preferred := candidate("123", "Fight Club 2160p", 25, "")
+	alternate := candidate("456", "Fight Club 1080p", 10, "")
+	s.media.search = func(context.Context, string, []string) ([]mteam.Torrent, error) {
+		return []mteam.Torrent{preferred, alternate}, nil
+	}
+	s.media.profile = func(context.Context) (mteam.Profile, error) {
+		return mteam.Profile{Uploaded: 100, Downloaded: 0}, nil
+	}
+	var attempted []string
+	s.media.metainfo = func(_ context.Context, id string) ([]byte, error) {
+		attempted = append(attempted, id)
+		if id == "123" {
+			return nil, &mteam.APIError{Code: "1"}
+		}
+		return []byte(testMetainfo), nil
+	}
+	hash := sha1.Sum([]byte(testInfo))
+	fake := &downloaderFixture{t: t, dir: t.TempDir(), hash: hex.EncodeToString(hash[:])}
+	upstream := httptest.NewServer(http.HandlerFunc(fake.qbittorrent))
+	defer upstream.Close()
+	s.settings.Downloader = config.Downloader{Type: "qbittorrent", Host: upstream.URL}
+
+	handler := s.routes(fstest.MapFS{})
+	request(t, handler, http.MethodPost, "/api/download", fightClubRequest, http.StatusAccepted)
+	if len(attempted) < 2 || attempted[0] != "123" || attempted[len(attempted)-1] != "456" {
+		t.Fatalf("expected fallback from 123 to 456, attempted %v", attempted)
+	}
+}

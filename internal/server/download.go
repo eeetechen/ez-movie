@@ -189,11 +189,28 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "downloader_unavailable", "The downloader is unavailable.")
 		return
 	}
-	metainfo, err := media.metainfo(ctx, candidate.ID)
-	if err != nil {
-		log.Printf("Fetch torrent %s: %v", candidate.ID, err)
-		upstreamUnavailable(w)
-		return
+	// Try candidates in preference order: M-Team caps same-torrent downloads
+	// (e.g. "相同種子當天最多下載10次"), so a quota error on the best torrent
+	// should fall through to the next-best candidate instead of failing.
+	metainfo, fetchErr := media.metainfo(ctx, candidate.ID)
+	if fetchErr != nil {
+		log.Printf("Fetch torrent %s: %v", candidate.ID, fetchErr)
+		for _, alternate := range SelectTorrentOrder(detail.candidates) {
+			if alternate.ID == candidate.ID {
+				continue
+			}
+			body, err := media.metainfo(ctx, alternate.ID)
+			if err != nil {
+				log.Printf("Fetch torrent %s: %v", alternate.ID, err)
+				continue
+			}
+			metainfo, candidate, fetchErr = body, &alternate, nil
+			break
+		}
+		if fetchErr != nil {
+			upstreamUnavailable(w)
+			return
+		}
 	}
 	// Finish tracking an accepted add even when the browser leaves while it is being submitted.
 	addCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
