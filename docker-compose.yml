@@ -1,0 +1,15 @@
+services:
+  ez-movie:
+    image: eatonchen12138/ez-movie:latest
+    container_name: ez-movie
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - EZ_MOVIE_DATA_DIR=/data
+    volumes:
+      - ./data:/data
+      # qBittorrent / Transmission 的下载目录，用于硬链接/复制整理媒体库
+      # 路径需与下载器容器内一致，或与宿主机一致（按你的部署方式调整）
+      # - /volume1/Downloads:/downloads
+      # - /volume1/Media:/library

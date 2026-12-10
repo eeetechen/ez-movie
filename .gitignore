@@ -1,0 +1,14 @@
+# build outputs
+/dist/
+/frontend/node_modules/
+/frontend/dist/
+
+# runtime state
+/data/
+/logs/
+
+# os noise
+.DS_Store
+
+# local env
+.env

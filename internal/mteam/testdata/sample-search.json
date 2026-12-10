@@ -1,0 +1,48 @@
+{
+  "code": "0",
+  "message": "SUCCESS",
+  "data": {
+    "pageNumber": "1",
+    "pageSize": "2",
+    "total": "2",
+    "totalPages": "1",
+    "data": [
+      {
+        "id": "10001",
+        "name": "Fight Club 1999 2160p",
+        "smallDescr": "电影",
+        "size": "42949672960",
+        "category": "402",
+        "labelsNew": ["4k"],
+        "imdb": "https://www.imdb.com/title/tt0137523/",
+        "douban": "https://movie.douban.com/subject/1292000/",
+        "status": {
+          "seeders": "27",
+          "leechers": "5",
+          "timesCompleted": "142",
+          "discount": "__2X_FREE__",
+          "discountEndTime": "2026-12-11 00:00:00",
+          "status": "NORMAL"
+        }
+      },
+      {
+        "id": "10002",
+        "name": "Fight Club 1999 1080p",
+        "smallDescr": "",
+        "size": "8589934592",
+        "category": "402",
+        "labelsNew": [],
+        "imdb": "https://www.imdb.com/title/tt0137523/",
+        "douban": "",
+        "status": {
+          "seeders": "0",
+          "leechers": "0",
+          "timesCompleted": "0",
+          "discount": "FREE",
+          "discountEndTime": "",
+          "status": "NORMAL"
+        }
+      }
+    ]
+  }
+}
