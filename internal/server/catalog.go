@@ -32,10 +32,11 @@ const (
 type trackerSearch func(context.Context, string, []string) ([]mteam.Torrent, error)
 
 type mediaStore struct {
-	search   trackerSearch
-	profile  func(context.Context) (mteam.Profile, error)
-	metainfo func(context.Context, string) ([]byte, error)
-	tmdb     *tmdb.Client
+	search    trackerSearch
+	profile   func(context.Context) (mteam.Profile, error)
+	metainfo  func(context.Context, string) ([]byte, error)
+	torrent   func(context.Context, string) (mteam.Torrent, error)
+	tmdb      *tmdb.Client
 	*mediaCache
 }
 
@@ -50,6 +51,9 @@ func newMediaStore(mteamKey, tmdbKey string) *mediaStore {
 		},
 		metainfo: func(ctx context.Context, id string) ([]byte, error) {
 			return tracker.WithContext(ctx).DownloadTorrent(id)
+		},
+		torrent: func(ctx context.Context, id string) (mteam.Torrent, error) {
+			return tracker.WithContext(ctx).Detail(id)
 		},
 		tmdb: tmdb.NewClient(tmdbKey), mediaCache: newMediaCache(""),
 	}

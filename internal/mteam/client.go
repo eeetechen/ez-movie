@@ -77,8 +77,18 @@ func (c *Client) Search(keyword string, categories []string, page int) ([]Torren
 
 func (c *Client) Detail(id string) (Torrent, error) {
 	var row searchTorrent
-	if err := c.postJSON("torrent/detail", map[string]string{"id": id}, &row); err != nil {
-		return Torrent{}, err
+	// The live API switched this endpoint to form encoding (JSON bodies are
+	// rejected with "參數錯誤"); keep the JSON call as a fallback so older or
+	// regional gateway behavior still works.
+	form := url.Values{"id": {id}}
+	body, status, err := c.postBody("torrent/detail", "application/x-www-form-urlencoded", []byte(form.Encode()))
+	if err == nil {
+		err = responseError(status, decodeResponse(body, &row))
+	}
+	if err != nil {
+		if jsonErr := c.postJSON("torrent/detail", map[string]string{"id": id}, &row); jsonErr != nil {
+			return Torrent{}, errors.Join(err, jsonErr)
+		}
 	}
 	return row.parse()
 }
@@ -114,22 +124,15 @@ func (c *Client) MemberProfile() (Profile, error) {
 }
 
 func (c *Client) DownloadTorrent(id string) ([]byte, error) {
-	body, err := c.torrentFile("torrent/download", map[string]string{"id": id})
-	if err == nil {
-		return body, nil
-	}
-	body, retryErr := c.torrentFile("torrent/download?id="+url.QueryEscape(id), struct{}{})
-	if retryErr == nil {
+	// The signed-token path is the only live download route today; the direct
+	// torrent/download endpoint returns "No static resource" on both hosts.
+	if body, tokenErr := c.downloadWithToken(id); tokenErr == nil {
 		return body, nil
 	}
 	if c.context.Err() != nil {
 		return nil, c.context.Err()
 	}
-	body, tokenErr := c.downloadWithToken(id)
-	if tokenErr != nil {
-		return nil, errors.Join(err, retryErr, tokenErr)
-	}
-	return body, nil
+	return c.torrentFile("torrent/download", map[string]string{"id": id})
 }
 
 // The live API can return a signed download URL when the direct endpoint is unavailable.

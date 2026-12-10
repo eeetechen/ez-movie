@@ -175,6 +175,15 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Refresh the chosen torrent's live status right before submission: the
+	// candidate list comes from search results that may be several minutes
+	// old, and M-Team's detail endpoint now serves the authoritative
+	// seeders/discount state.
+	if refreshed, err := media.torrent(ctx, candidate.ID); err == nil {
+		if refreshed.ID == candidate.ID && refreshed.Size != 0 {
+			candidate = &refreshed
+		}
+	}
 	client, err := downloader.New(settings.Downloader)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "downloader_unavailable", "The downloader is unavailable.")

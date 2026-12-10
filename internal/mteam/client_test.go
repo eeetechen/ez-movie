@@ -72,9 +72,48 @@ func TestClientRetriesTransportFailure(t *testing.T) {
 	}
 }
 
-func TestDownloadTorrentRetriesQueryForm(t *testing.T) {
+func TestDownloadTorrentUsesSignedTokenFirst(t *testing.T) {
 	const torrent = "d4:infod4:name4:testee"
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/t/download" && r.Header.Get("x-api-key") != "" {
+			t.Errorf("signed download must not carry the API key")
+		}
+		if r.Header.Get("x-api-key") != "" && r.Header.Get("x-api-key") != "test-key" {
+			t.Errorf("invalid API key %q", r.Header.Get("x-api-key"))
+		}
+		switch r.URL.Path {
+		case "/torrent/genDlToken":
+			if r.Method != http.MethodPost ||
+				r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.FormValue("id") != "42" {
+				t.Errorf("invalid token request: %s", r.URL.RequestURI())
+			}
+			fmt.Fprintf(w, `{"code":"0","data":"https://%s/t/download?sig=abc","message":"SUCCESS"}`, r.Host)
+		case "/t/download":
+			if r.Method != http.MethodGet || r.URL.Query().Get("sig") != "abc" {
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+				return
+			}
+			fmt.Fprint(w, torrent)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer upstream.Close()
+	client := NewClient("test-key")
+	client.primary, client.fallback, client.http = upstream.URL+"/", "", upstream.Client()
+	body, err := client.DownloadTorrent("42")
+	if err != nil || string(body) != torrent {
+		t.Fatalf("got %q, %v", body, err)
+	}
+}
+
+func TestDownloadTorrentFallsBackToDirectEndpoint(t *testing.T) {
+	const torrent = "d4:infod4:name4:testee"
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/torrent/genDlToken" {
+			fmt.Fprint(w, `{"code":"1","message":"denied"}`)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/torrent/download" ||
 			r.Header.Get("x-api-key") != "test-key" || r.Header.Get("Content-Type") != "application/json" ||
 			r.Header.Get("User-Agent") != browserUserAgent {
@@ -84,24 +123,42 @@ func TestDownloadTorrentRetriesQueryForm(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		if r.URL.RawQuery == "" {
-			if body["id"] != "42" {
-				t.Errorf("got body %v", body)
-			}
-			fmt.Fprint(w, `{"code":"1"}`)
-			return
-		}
-		if r.URL.Query().Get("id") != "42" || len(body) != 0 {
-			t.Errorf("got query %s and body %v", r.URL.RawQuery, body)
+		if body["id"] != "42" {
+			t.Errorf("got body %v", body)
 		}
 		fmt.Fprint(w, torrent)
 	}))
 	defer upstream.Close()
 	client := NewClient("test-key")
-	client.primary, client.fallback = upstream.URL+"/", ""
+	client.primary, client.fallback, client.http = upstream.URL+"/", "", upstream.Client()
 	body, err := client.DownloadTorrent("42")
 	if err != nil || string(body) != torrent {
 		t.Fatalf("got %q, %v", body, err)
+	}
+}
+
+func TestDetailSubmitsFormEncodingFirst(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/torrent/detail" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		// The live API rejects JSON bodies on this endpoint ("參數錯誤").
+		if r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+			t.Errorf("expected form encoding, got %s", r.Header.Get("Content-Type"))
+			fmt.Fprint(w, `{"code":1,"message":"參數錯誤"}`)
+			return
+		}
+		if r.FormValue("id") != "42" {
+			t.Errorf("got id %q", r.FormValue("id"))
+		}
+		fmt.Fprint(w, `{"code":"0","data":{"id":"42","name":"Fight Club 1999 2160p","size":"34396767393","smallDescr":"","category":"419","labelsNew":[],"imdb":"tt0137523","douban":"","status":{"seeders":"79","leechers":"0","timesCompleted":"199","discount":"PERCENT_50","discountEndTime":null,"status":"NORMAL"}}}`)
+	}))
+	defer upstream.Close()
+	client := NewClient("test-key")
+	client.primary, client.fallback = upstream.URL+"/", ""
+	row, err := client.Detail("42")
+	if err != nil || row.ID != "42" || row.Status.Seeders != 79 || row.Status.Discount != "PERCENT_50" {
+		t.Fatalf("got %+v, %v", row, err)
 	}
 }
 
