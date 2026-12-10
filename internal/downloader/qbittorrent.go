@@ -117,9 +117,17 @@ func (q *qbittorrent) Add(ctx context.Context, metainfo []byte) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	// qBittorrent <5: 200 "Ok." (or "Fails."); qBittorrent >=5: 204 empty, 409 "Conflict" (already added).
+	// qBittorrent <5: 200 "Ok." (or "Fails."); qBittorrent >=5.0: 204 empty;
+	// >=5.3: 409 "Conflict" (already added) or 200 with a JSON result object
+	// like {"added_torrent_ids":[...],"failure_count":0,...} — a nonzero
+	// failure_count means the torrent was rejected.
 	if result := strings.TrimSpace(string(reply)); result != "" && result != "Ok." && result != "Conflict" {
-		return "", errors.New("qBittorrent rejected the torrent file")
+		var counts struct {
+			FailureCount int `json:"failure_count"`
+		}
+		if json.Unmarshal(reply, &counts) != nil || counts.FailureCount != 0 {
+			return "", errors.New("qBittorrent rejected the torrent file")
+		}
 	}
 	return hashes, nil
 }

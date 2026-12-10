@@ -448,3 +448,37 @@ func TestDownloadFallsBackWhenPreferredTorrentUnavailable(t *testing.T) {
 		t.Fatalf("expected fallback from 123 to 456, attempted %v", attempted)
 	}
 }
+
+func TestQBittorrentJSONAddResponse(t *testing.T) {
+	// qBittorrent 5.3 returns 200 with a JSON result object on success.
+	s := downloadFixture(t, config.Config{})
+	release := candidate("123", "Fight Club 2160p", 25, "")
+	s.media.search = func(context.Context, string, []string) ([]mteam.Torrent, error) {
+		return []mteam.Torrent{release}, nil
+	}
+	s.media.profile = func(context.Context) (mteam.Profile, error) {
+		return mteam.Profile{Uploaded: 100, Downloaded: 0}, nil
+	}
+	s.media.metainfo = func(context.Context, string) ([]byte, error) {
+		return []byte(testMetainfo), nil
+	}
+	hash := sha1.Sum([]byte(testInfo))
+	fake := &downloaderFixture{t: t, dir: t.TempDir(), hash: hex.EncodeToString(hash[:])}
+	jsonAdd := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/auth/login" {
+			fmt.Fprint(w, "Ok.")
+			return
+		}
+		if r.URL.Path == "/api/v2/torrents/add" {
+			fmt.Fprint(w, `{"added_torrent_ids":["abc"],"failure_count":0,"pending_count":0,"success_count":1}`)
+			return
+		}
+		fake.qbittorrent(w, r)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(jsonAdd))
+	defer upstream.Close()
+	s.settings.Downloader = config.Downloader{Type: "qbittorrent", Host: upstream.URL}
+
+	handler := s.routes(fstest.MapFS{})
+	request(t, handler, http.MethodPost, "/api/download", fightClubRequest, http.StatusAccepted)
+}
