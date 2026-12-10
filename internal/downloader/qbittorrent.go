@@ -117,7 +117,8 @@ func (q *qbittorrent) Add(ctx context.Context, metainfo []byte) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if result := strings.TrimSpace(string(reply)); result != "" && result != "Ok." {
+	// qBittorrent <5: 200 "Ok." (or "Fails."); qBittorrent >=5: 204 empty, 409 "Conflict" (already added).
+	if result := strings.TrimSpace(string(reply)); result != "" && result != "Ok." && result != "Conflict" {
 		return "", errors.New("qBittorrent rejected the torrent file")
 	}
 	return hashes, nil
