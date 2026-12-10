@@ -66,7 +66,8 @@ func (q *qbittorrent) call(ctx context.Context, method, path, mediaType string, 
 			return nil, err
 		}
 		switch status {
-		case http.StatusOK:
+		// qBittorrent >= 5 signals success on mutating endpoints with 204 and an empty body.
+		case http.StatusOK, http.StatusNoContent:
 			return reply, nil
 		case http.StatusUnauthorized, http.StatusForbidden:
 			q.loggedIn = false
